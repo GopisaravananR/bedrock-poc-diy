@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>RAG Kitchen Assistant - Streaming Test</title>
+    <style>
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            max-width: 800px;
+            margin: 0 auto;
+            padding: 20px;
+            background-color: #f5f5f5;
+        }
+        .container {
+            background: white;
+            padding: 20px;
+            border-radius: 10px;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+        }
+        h1 {
+            color: #333;
+            text-align: center;
+        }
+        .input-group {
+            margin: 20px 0;
+        }
+        input[type="text"] {
+            width: 70%;
+            padding: 12px;
+            border: 2px solid #ddd;
+            border-radius: 5px;
+            font-size: 16px;
+        }
+        button {
+            width: 25%;
+            padding: 12px;
+            margin-left: 10px;
+            background: #007bff;
+            color: white;
+            border: none;
+            border-radius: 5px;
+            cursor: pointer;
+            font-size: 16px;
+        }
+        button:hover {
+            background: #0056b3;
+        }
+        button:disabled {
+            background: #ccc;
+            cursor: not-allowed;
+        }
+        .response-area {
+            margin: 20px 0;
+            padding: 20px;
+            background: #f8f9fa;
+            border-radius: 5px;
+            min-height: 100px;
+            border-left: 4px solid #007bff;
+        }
+        .response-area .html-content {
+            font-family: inherit;
+            line-height: 1.6;
+        }
+        .followup-btn {
+            transition: background-color 0.2s ease;
+        }
+        .followup-btn:hover {
+            background: rgba(0, 145, 185, 0.1) !important;
+        }
+        .status {
+            color: #666;
+            font-style: italic;
+            margin-bottom: 10px;
+        }
+        .typing {
+            border-right: 2px solid #007bff;
+            animation: blink 1s infinite;
+        }
+        @keyframes blink {
+            0%, 50% { border-color: transparent; }
+            51%, 100% { border-color: #007bff; }
+        }
+        .endpoint-selector {
+            margin: 20px 0;
+        }
+        .endpoint-selector label {
+            margin-right: 20px;
+            font-weight: bold;
+        }
+        .endpoint-selector input[type="radio"] {
+            margin-right: 5px;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>🍳 RAG Kitchen Assistant - Streaming Test</h1>
+        
+        <div style="margin: 20px 0; text-align: center; color: #666;">
+            <strong>Streaming RAG Assistant</strong> - Real-time product recommendations
+        </div>
+        
+        <div class="input-group">
+            <input type="text" id="queryInput" placeholder="Ask about kitchen tools... (e.g., 'What tools do you recommend for baking?')" value="What kitchen tools do you recommend for cooking?">
+            <button onclick="askQuestion()">Ask</button>
+        </div>
+        
+        <div id="responseArea" class="response-area">
+            <div class="status">Type your question above and click "Ask" to see the streaming response!</div>
+        </div>
+    </div>
+
+    <script>
+        let isStreaming = false;
+
+        function askQuestion() {
+            if (isStreaming) return;
+            
+            const query = document.getElementById('queryInput').value.trim();
+            if (!query) {
+                alert('Please enter a question!');
+                return;
+            }
+
+            const responseArea = document.getElementById('responseArea');
+            const button = document.querySelector('button');
+            
+            // Reset and prepare
+            responseArea.innerHTML = '<div class="status">Connecting...</div>';
+            button.disabled = true;
+            button.textContent = 'Streaming...';
+            isStreaming = true;
+
+            // Use the single /ask endpoint with full streaming
+            responseArea.innerHTML = '<div id="status" class="status">Starting...</div><div id="response" class="html-content"></div>';
+            const statusDiv = document.getElementById('status');
+            const responseDiv = document.getElementById('response');
+            
+            // Use fetch for streaming
+            fetch('http://localhost:8000/ask', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                },
+                body: JSON.stringify({ query: query })
+            })
+            .then(response => {
+                const reader = response.body.getReader();
+                const decoder = new TextDecoder();
+                
+                function readStream() {
+                    reader.read().then(({ done, value }) => {
+                        if (done) {
+                            button.disabled = false;
+                            button.textContent = 'Ask';
+                            isStreaming = false;
+                            return;
+                        }
+                        
+                        const chunk = decoder.decode(value);
+                        const lines = chunk.split('\n');
+                        
+                        lines.forEach(line => {
+                            if (line.startsWith('data: ')) {
+                                try {
+                                    const data = JSON.parse(line.slice(6));
+                                    
+                                    if (data.type === 'status') {
+                                        statusDiv.textContent = data.message;
+                                    } else if (data.type === 'answer_start') {
+                                        statusDiv.textContent = 'AI is responding...';
+                                        responseDiv.className = 'typing html-content';
+                                    } else if (data.type === 'token') {
+                                        responseDiv.innerHTML += data.content;
+                                    } else if (data.type === 'done') {
+                                        responseDiv.classList.remove('typing');
+                                        statusDiv.textContent = 'Complete!';
+                                        button.disabled = false;
+                                        button.textContent = 'Ask';
+                                        isStreaming = false;
+                                    } else if (data.type === 'error') {
+                                        responseArea.innerHTML = '<div style="color: red;">Error: ' + data.message + '</div>';
+                                        button.disabled = false;
+                                        button.textContent = 'Ask';
+                                        isStreaming = false;
+                                    }
+                                } catch (e) {
+                                    // Ignore JSON parse errors
+                                }
+                            }
+                        });
+                        
+                        readStream();
+                    });
+                }
+                
+                readStream();
+            })
+            .catch(error => {
+                responseArea.innerHTML = '<div style="color: red;">Error: ' + error.message + '</div>';
+                button.disabled = false;
+                button.textContent = 'Ask';
+                isStreaming = false;
+            });
+        }
+
+        // Allow Enter key to submit
+        document.getElementById('queryInput').addEventListener('keypress', function(e) {
+            if (e.key === 'Enter' && !isStreaming) {
+                askQuestion();
+            }
+        });
+
+        // Handle follow-up button clicks
+        function handleFollowUpClick(button) {
+            const questionText = button.querySelector('span:last-child').textContent;
+            document.getElementById('queryInput').value = questionText;
+            askQuestion();
+        }
+    </script>
+</body>
+</html>
