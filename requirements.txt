@@ -1,0 +1,6 @@
+fastapi
+uvicorn
+boto3
+opensearch-py
+httpx
+python-dotenv
