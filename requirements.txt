@@ -4,3 +4,5 @@ boto3
 opensearch-py
 httpx
 python-dotenv
+boto3[crt]
+requests-aws4auth
